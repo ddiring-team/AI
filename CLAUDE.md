@@ -13,7 +13,7 @@
   - docker-compose 사용
   - 라이브러리 버전 관리 : requirements.txt
 - 폴더 구조 (간단)
-  - .claude/ : harness programming 위한 폴더 관리
+  - .claude/ : harness engineering 위한 폴더 관리
   - .github/ : CI/CD 및 PR, issue template 관리
   - app/api : fastapi 코드 관리
   - app/chains : langchain 코드 관리
@@ -40,6 +40,7 @@
     1. 사용자 요청 요약
     2. 작업 예정 내용
     3. 예상 문제점 및 개선 방향
+  - 대량의 작업 예상 시 사용자에게 로드맵을 리턴해주고, 작업을 태스크 별로 분리해서 안내해야 함
 - 무단 리팩토링 금지
 - 기능 및 관심사 분리를 위해 필요한 경우 파일 신규 생성 권장
   - layer Architecture에 따라 각 기능들 명확하게 분리 작업

@@ -1,9 +1,12 @@
 # 띠링 : 노인 케어 및 정서 지원 서비스
 
 ## 1. 프로젝트 개요
-@README.md
-- 띠링 : 노인 케어 및 정서 지원 서비스
+- 띠링 : 노인 케어 및 정서 지원 서비스(커스텀 체크리스트)
 - 띠링 프로젝트의 AI 폴더(fastapi + langchain + langgraph) 입니다.
+
+### 주요 문서
+- 요구사항 명세 : docs/ai-spec.md(필요 시 참조)
+
 
 ## 2. 기술 스택
 - 언어 : python-3.11 slim (docker 가상 환경)
@@ -27,6 +30,10 @@
 ## 3. 개발/운영
 - 실행 명령어 :  ```docker-compose up -d```
 - 로깅 정책 : print 금지, logging 표준 사용
+- 추후 배포 예정:
+  - .github/workflows 통해 CI/CD 관리
+  - AWS 환경에 배포 예정
+  - Github action -> EC2내 docker container 환경
 
 ## 4. 환경/제약 사항
 - 환경 변수 위치 : .env, .env.example 참조

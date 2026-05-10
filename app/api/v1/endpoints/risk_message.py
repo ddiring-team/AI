@@ -13,7 +13,7 @@ router = APIRouter()
 @router.post(
     "/risk-message",
     response_model=RiskMessageResponse,
-    summary="(보호자 분석) 위험 알림 문구 생성",
+    summary="[보호자 분석] 위험 알림 문구 생성",
     description="보호자 분석 용 한 문장 알림 텍스트를 생성합니다.",
 )
 def risk_message(request: RiskMessageRequest) -> RiskMessageResponse:

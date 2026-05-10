@@ -13,7 +13,7 @@ router = APIRouter()
 @router.post(
     "/weekly-report",
     response_model=WeeklyReportResponse,
-    summary="(보호자 분석) 주간 패턴 리포트",
+    summary="[보호자 분석] 주간 패턴 리포트",
     description="7일치 응답을 통계와 패턴으로 분석해 보호자용 주간 리포트를 생성합니다.",
 )
 def weekly_report(request: WeeklyReportRequest) -> WeeklyReportResponse:

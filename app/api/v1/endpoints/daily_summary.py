@@ -13,7 +13,7 @@ router = APIRouter()
 @router.post(
     "/daily-summary",
     response_model=DailySummaryResponse,
-    summary="(보호자 분석) 일일 종합 요약",
+    summary="[보호자 분석] 일일 종합 요약",
     description="어르신의 하루치 응답을 보호자용 종합 요약으로 변환합니다.",
 )
 def daily_summary(request: DailySummaryRequest) -> DailySummaryResponse:

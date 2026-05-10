@@ -10,7 +10,12 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-@router.post("/risk-message", response_model=RiskMessageResponse)
+@router.post(
+    "/risk-message",
+    response_model=RiskMessageResponse,
+    summary="(보호자 분석) 위험 알림 문구 생성",
+    description="보호자 분석 용 한 문장 알림 텍스트를 생성합니다.",
+)
 def risk_message(request: RiskMessageRequest) -> RiskMessageResponse:
     """TODO: LangGraph 알림 문구 그래프 연결."""
     logger.info(

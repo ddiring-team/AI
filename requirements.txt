@@ -2,3 +2,6 @@ fastapi==0.136.1
 uvicorn[standard]==0.46.0
 langchain==1.2.17
 langgraph==1.1.10
+langchain-anthropic==1.4.3
+pydantic-settings==2.6.1
+langgraph-checkpoint-sqlite==3.0.3

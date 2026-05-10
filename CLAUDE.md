@@ -6,6 +6,7 @@
 
 ### 주요 문서
 - 요구사항 명세 : docs/ai-spec.md(필요 시 참조)
+- 프로그램 구조 : docs/ai-architecture.md(필요 시 참조)
 
 
 ## 2. 기술 스택

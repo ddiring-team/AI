@@ -49,6 +49,7 @@ jobs:
             DATA_DIR="$HOME/ddiring-ai/data"
 
             mkdir -p "$DATA_DIR"
+            sudo chown -R 1000:1000 "$DATA_DIR"
 
             aws ecr get-login-password --region ap-northeast-2 | sudo docker login --username AWS --password-stdin $REGISTRY
             sudo docker network create ddiring-network || true

@@ -1,0 +1,64 @@
+name: AI Service ECR + EC2 배포
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  Deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Github Repository 파일 불러오기
+        uses: actions/checkout@v4
+
+      - name: AWS CREDENTIALS 설정
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-region: ap-northeast-2
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+
+      - name: ECR 로그인
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Docker 이미지 생성
+        run: docker build -f Dockerfile.prod -t ddiring-ai .
+
+      - name: Docker 이미지 태그 지정
+        run: docker tag ddiring-ai ${{ steps.login-ecr.outputs.registry }}/ddiring-ai:latest
+
+      - name: ECR에 Docker 이미지 PUSH
+        run: docker push ${{ steps.login-ecr.outputs.registry }}/ddiring-ai:latest
+
+      - name: SSH로 EC2 접속 및 배포
+        uses: appleboy/ssh-action@v1.0.3
+        env:
+          DOTENV_CONTENT: ${{ secrets.DOTENV_CONTENT }}
+          REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USERNAME }}
+          key: ${{ secrets.EC2_PRIVATE_KEY }}
+          envs: DOTENV_CONTENT,REGISTRY
+          script_stop: true
+          script: |
+            echo "$DOTENV_CONTENT" > ~/.env_deploy
+            ENV_FILE_PATH="$HOME/.env_deploy"
+            DATA_DIR="$HOME/ddiring-ai/data"
+
+            mkdir -p "$DATA_DIR"
+            sudo chown -R 1000:1000 "$DATA_DIR"
+
+            aws ecr get-login-password --region ap-northeast-2 | sudo docker login --username AWS --password-stdin $REGISTRY
+            sudo docker network create ddiring-network || true
+            sudo docker stop ddiring-ai || true
+            sudo docker rm ddiring-ai || true
+            sudo docker pull $REGISTRY/ddiring-ai:latest
+            sudo docker run -d --name ddiring-ai -p 8000:8000 \
+              --restart unless-stopped \
+              --network ddiring-network \
+              --env-file "$ENV_FILE_PATH" \
+              -v "$DATA_DIR":/app/data \
+              $REGISTRY/ddiring-ai:latest

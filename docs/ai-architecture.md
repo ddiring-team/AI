@@ -46,7 +46,7 @@ Spring이 AI 호출 시 필요한 데이터를 모아서 한 번에 전달.
 - 데이터 크기 작음 (어르신 프로필 + 3일치 응답 = 1KB 미만)
 - AI 서버 보안 단순화 (외부 통신 없음)
 
-**상태**: Spring팀과 합의 필요
+**상태**: Spring팀 합의 대기. AI 측은 Push 가정으로 Phase 1 구현 완료
 
 **합의 시 같이 정해야 할 것들:**
 - Push 방식 채택 동의
@@ -62,9 +62,18 @@ Spring이 AI 호출 시 필요한 데이터를 모아서 한 번에 전달.
 - **컨테이너**: Docker
 - **CI/CD**: GitHub Actions
 
-### A-4. LLM 선택
+### A-4. LLM 선택 (확정)
 
-추후 결정 (3단계 진입 시 확정)
+| 그래프 | 모델 | 모델 ID |
+|--------|------|---------|
+| question_transform | Claude Haiku 4.5 | claude-haiku-4-5-20251001 |
+| risk_message | Claude Haiku 4.5 | claude-haiku-4-5-20251001 |
+| daily_summary | Claude Haiku 4.5 | claude-haiku-4-5-20251001 |
+| weekly_report | Claude Sonnet 4.6 | claude-sonnet-4-6 |
+
+- 고빈도/단순 작업은 Haiku로 비용/속도 확보
+- 패턴 분석(weekly)만 Sonnet으로 추론 품질 확보
+- LangChain 통합: `langchain-anthropic` 패키지
 
 ---
 
@@ -75,11 +84,11 @@ Spring이 AI 호출 시 필요한 데이터를 모아서 한 번에 전달.
 각 출력 종류별로 그래프를 분리. State 스키마, 호출 빈도, 비용이 모두 다르기 때문.
 
 ```
-graphs/
-├── question_transform_graph
-├── risk_message_graph
-├── daily_summary_graph
-└── weekly_report_graph
+app/agents/
+├── question_transform_graph.py
+├── risk_message_graph.py
+├── daily_summary_graph.py
+└── weekly_report_graph.py
 ```
 
 ### B-2. 질문 변환 그래프 (with SQLite checkpointer)
@@ -137,10 +146,10 @@ START → aggregate_stats → detect_patterns → generate_report → END
 1. **Pydantic 출력 구조화**
    ```python
    class Pattern(BaseModel):
-       category: Literal[...]  # 정해진 카테고리만
+       category: str  # 보호자 커스터마이징 허용. 후처리에서 stats 카테고리와 매칭 검증
        observation: str
        severity: Literal["info", "warning"]  # critical 같은 강한 표현 제외
-       evidence_dates: list[str]  # 근거 날짜 강제
+       evidence_dates: list[DateStr]  # "YYYY-MM-DD" 패턴 강제 + 후처리에서 실제 입력 날짜와 매칭
    ```
 
 2. **프롬프트 명시적 제약**
@@ -156,7 +165,7 @@ START → aggregate_stats → detect_patterns → generate_report → END
 4. **후처리 검증**
    - evidence_dates가 실제 입력에 있는 날짜인지 확인
    - category가 입력에 있는 카테고리인지 확인
-   - 금지어 포함 여부 체크 (실패 시 해당 패턴 폐기)
+   - 금지어 포함 여부 체크 — 현재 `["진단", "처방", "임상"]`. 매칭 시 해당 패턴 폐기
 
 ### B-6. Checkpointer
 
@@ -167,7 +176,7 @@ START → aggregate_stats → detect_patterns → generate_report → END
 | 일일 요약 | 없음 (stateless) |
 | 주간 리포트 | 없음 (stateless) |
 
-**thread_id 정책**: TBD (3단계 구현 시 결정)
+**thread_id 정책**: `session_id` 사용 (한 설문 세션 = 한 thread). Spring이 session_id 결정해서 호출 시 전달
 
 ---
 
@@ -187,7 +196,7 @@ A-2 (Push 방식) 결정에 따라 AI 파트는 외부 호출 없음.
 
 ```yaml
 volumes:
-  - /home/ubuntu/tdiring-data:/app/data
+  - ./data:/app/data    # 개발. 운영(EC2) 경로는 배포 단계에서 결정
 ```
 
 **근거:**
@@ -206,38 +215,42 @@ volumes:
 **질문 변환 그래프**
 ```python
 class QuestionTransformState(TypedDict):
-    elder_profile: dict
-    recent_responses: list
+    elder_profile: ElderProfile
+    recent_responses: list[DailyResponse]
     original_question: str
-    response_type: str
-    session_history: list
+    response_type: ResponseType
+    session_history: list[dict]  # [{"original": "...", "transformed": "..."}]
     transformed_question: str
 ```
 
 **알림 문구 그래프**
 ```python
 class RiskMessageState(TypedDict):
-    elder_profile: dict
-    risk_info: dict
+    elder_profile: ElderProfile
+    risk_info: RiskInfo
     message: str
+    severity: Severity
 ```
 
 **일일 요약 그래프**
 ```python
 class DailySummaryState(TypedDict):
-    elder_profile: dict
-    today_responses: list
+    elder_profile: ElderProfile
+    daily_response: DailyResponse
     summary: str
+    highlights: list[str]
 ```
 
 **주간 리포트 그래프**
 ```python
 class WeeklyReportState(TypedDict):
-    elder_profile: dict
-    weekly_responses: list
-    stats: dict           # aggregate_stats가 채움
-    patterns: list[Pattern]  # detect_patterns가 채움
-    report: str           # generate_report가 채움
+    elder_profile: ElderProfile
+    weekly_responses: list[DailyResponse]
+    start_date: DateStr
+    end_date: DateStr
+    stats: dict              # aggregate_stats가 채움
+    patterns: list[Pattern]  # detect_patterns가 채움 (검증 통과한 것만)
+    report: str              # generate_report가 채움
 ```
 
 ### C-5. Fallback 정책
@@ -255,6 +268,8 @@ class WeeklyReportState(TypedDict):
 - 호칭 기본값 "어르신" 사용
 - 일반 톤으로 처리
 
+> 현재 ElderProfile.name이 필수라 이 케이스 불발생. 향후 name optional화 시 적용.
+
 ---
 
 ## D. FastAPI 엔드포인트
@@ -262,38 +277,35 @@ class WeeklyReportState(TypedDict):
 ### D-1. 엔드포인트 목록
 
 ```
-POST /transform-question      # 질문 변환
-POST /risk-message            # 위험 알림 문구
-POST /daily-summary           # 일일 요약
-POST /weekly-report           # 주간 리포트
+POST /ai/transform-question   # 질문 변환
+POST /ai/risk-message         # 위험 알림 문구
+POST /ai/daily-summary        # 일일 요약
+POST /ai/weekly-report        # 주간 리포트
 GET  /health                  # 헬스체크
 ```
 
-**경로**: TBD (Spring팀과 협의)
+**경로**: `/ai` prefix 확정 (Spring팀 협의 시 변경 가능)
 
 ### D-2. 요청/응답 스키마 (Pydantic)
 
 #### 공통 모델
 
 ```python
+DateStr = Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$")]
+
+
 class ElderProfile(BaseModel):
+    # Phase 1: name + gender만. 추후 Spring팀 합의 후 확장
     name: str
-    age: int
     gender: Literal["M", "F"]
-    title: Optional[str] = None  # 보호자 등록 호칭
-    family_relations: Optional[list[str]] = None
-    diseases: Optional[list[str]] = None
-    medications: Optional[list[str]] = None
-    hobbies: Optional[list[str]] = None
-    food_preferences: Optional[dict] = None
 
 
 class DailyResponse(BaseModel):
-    date: str  # "2026-05-07"
+    date: DateStr  # "2026-05-07"
     responses: dict[str, str]  # {"식사": "예", "기분": "외로움"}
 ```
 
-#### 1. POST /transform-question
+#### 1. POST /ai/transform-question
 
 ```python
 class TransformQuestionRequest(BaseModel):
@@ -307,10 +319,10 @@ class TransformQuestionRequest(BaseModel):
 
 class TransformQuestionResponse(BaseModel):
     transformed_question: str
-    response_type: str
+    response_type: Literal["yes_no", "three_step", "multi_select", "emoji", "text"]
 ```
 
-#### 2. POST /risk-message
+#### 2. POST /ai/risk-message
 
 ```python
 class RiskInfo(BaseModel):
@@ -329,13 +341,12 @@ class RiskMessageResponse(BaseModel):
     severity: Literal["info", "warning"]
 ```
 
-#### 3. POST /daily-summary
+#### 3. POST /ai/daily-summary
 
 ```python
 class DailySummaryRequest(BaseModel):
     elder_profile: ElderProfile
-    date: str
-    responses: dict[str, str]
+    daily_response: DailyResponse  # DailyResponse 재활용 (Option B)
 
 
 class DailySummaryResponse(BaseModel):
@@ -343,20 +354,28 @@ class DailySummaryResponse(BaseModel):
     highlights: list[str]
 ```
 
-#### 4. POST /weekly-report
+#### 4. POST /ai/weekly-report
 
 ```python
 class WeeklyReportRequest(BaseModel):
     elder_profile: ElderProfile
-    period: str  # "2026-05-01_to_2026-05-07"
+    start_date: DateStr  # "2026-05-01"
+    end_date: DateStr    # "2026-05-07"
     weekly_responses: list[DailyResponse]
+
+    # 교차 검증: start_date <= end_date
+    @model_validator(mode="after")
+    def check_date_order(self):
+        if self.start_date > self.end_date:
+            raise ValueError("start_date must be <= end_date")
+        return self
 
 
 class Pattern(BaseModel):
     category: str
     observation: str
     severity: Literal["info", "warning"]
-    evidence_dates: list[str]
+    evidence_dates: list[DateStr]
 
 
 class WeeklyReportResponse(BaseModel):
@@ -370,8 +389,11 @@ class WeeklyReportResponse(BaseModel):
 #### 에러 응답 포맷
 
 ```python
+ErrorCode = Literal["INVALID_INPUT", "LLM_TIMEOUT", "INTERNAL_ERROR", "LLM_API_FAILURE"]
+
+
 class ErrorResponse(BaseModel):
-    error_code: str  # "INVALID_INPUT", "LLM_TIMEOUT", "INTERNAL_ERROR"
+    error_code: ErrorCode
     message: str
     detail: Optional[dict] = None
 ```
@@ -388,10 +410,10 @@ class ErrorResponse(BaseModel):
 
 | 엔드포인트 | 권장 타임아웃 |
 |----------|------------|
-| /transform-question | 5초 |
-| /risk-message | 5초 |
-| /daily-summary | 10초 |
-| /weekly-report | 30초 |
+| /ai/transform-question | 5초 |
+| /ai/risk-message | 5초 |
+| /ai/daily-summary | 10초 |
+| /ai/weekly-report | 30초 |
 
 ### D-4. CORS
 
@@ -408,22 +430,26 @@ class ErrorResponse(BaseModel):
 ### ✅ 결정 완료
 
 - 시스템 흐름: Spring → AI(LangGraph) → Spring
-- 데이터 전달: Push 방식 (Spring팀 합의 대기)
+- 데이터 전달: Push 방식 (Spring팀 합의 대기, AI 측 구현 완료)
 - 배포: AWS EC2 + Docker + GitHub Actions
 - 그래프 구조: 4개 독립 그래프
 - 질문 변환: 단일 노드 (Phase 1), 검증 노드 추후 추가
 - 주간 리포트: 3노드 (aggregate_stats → detect_patterns → generate_report)
 - 환각 방어 4종 적용 (Pydantic + 프롬프트 제약 + 통계 분리 + 후처리 검증)
 - Checkpointer: 질문 변환만 SQLite 사용
-- SQLite 영속화: Docker volume
+- SQLite 영속화: Docker volume (./data:/app/data)
 - Fallback 정책 3종 (recent_responses 없음 / SQLite 실패 / 프로필 없음)
-- API 스키마: Pydantic으로 정의
+- API 스키마: Pydantic으로 정의 + DateStr 패턴 검증
+- ElderProfile Phase 1: name + gender만 (추후 확장)
 - CORS: 비활성화
 - /docs: 항상 노출
+- **LLM 선택**: Haiku 4.5(transform/risk/daily) + Sonnet 4.6(weekly)
+- **엔드포인트 경로**: `/ai` prefix 확정
+- **thread_id 정책**: session_id 사용
+- **에러 코드**: 4종 (INVALID_INPUT, LLM_TIMEOUT, INTERNAL_ERROR, LLM_API_FAILURE)
 
 ### ⏳ 추후 결정/협의 필요
 
-- A-2: Push 방식 Spring팀 합의
-- A-4: LLM 선택 (3단계 진입 시)
-- B-6: thread_id 정책 (3단계 구현 시)
-- D-1: 엔드포인트 경로 (Spring팀 협의)
+- Spring팀과 Push 방식 최종 합의
+- 운영 환경(EC2) SQLite 경로 + 백업 정책
+- ElderProfile 추가 필드 확장 시점

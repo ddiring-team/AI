@@ -83,7 +83,7 @@
 - 이모지 사용 금지 (이모지 선택 응답 UI와 혼동 방지, TTS 어색함 방지)
 - 특수문자 최소화
 - 자연스러운 끊어 읽기 가능한 문장 구조
-- 텍스트 응답이 "가족에게 보내는 메시지"인 경우 AI는 정보 추출하지 않음 (프라이버시)
+- 텍스트 응답은 가족 메시지 등 사적 내용일 가능성 → AI 정보 추출은 신중히 ("text == 가족 메시지" 매핑은 고정 X, 추후 질문 단위로 결정)
 
 ---
 
@@ -94,6 +94,8 @@
 #### 카테고리 1 (정적 프로필)
 
 이름, 나이, 성별, 가족관계, 거주 형태, 지병, 복용 약, 종교, 고향, 직업 이력 등
+
+> Phase 1 구현은 `name + gender`만. 나머지 필드는 Spring팀 합의 후 점진적 추가.
 
 - Spring과 공유 (MySQL)
 - AI는 Spring 조회 API로 접근
@@ -193,6 +195,9 @@ POST /ai/weekly-report           # 주간 리포트
 
 ## E. Spring팀 요청 API 명세 (초안)
 
+> ⚠️ 변경됨: A-2(Push 방식) 채택으로 AI는 외부 API 호출 안 함. 이 섹션은 초기 안.
+> Spring팀이 위 데이터를 요청 페이로드에 포함해서 Push로 전달.
+
 ```
 1. GET /api/elders/{elderId}/profile
    - 어르신 정적 프로필 조회 (카테고리 1, 2)
@@ -213,9 +218,12 @@ POST /ai/weekly-report           # 주간 리포트
 
 - 프로젝트명: 띠링
 - 기술 스택: Python + LangChain/LangGraph + FastAPI
+- LLM 선택: Claude Haiku 4.5(transform/risk/daily) + Sonnet 4.6(weekly)
 - AI 파트 역할 4가지 (질문 변환, 알림 문구, 일일 요약, 주간 리포트)
+- 엔드포인트 경로 prefix: `/ai`
 - 위험 판단: 룰 기반 (Spring) + AI 보조
 - 메모리 구조: 정적 프로필(MySQL 공유) + 세션(SQLite) + 일자 단위(Spring API)
+- ElderProfile Phase 1: `name + gender`만 시작 (추후 확장)
 - 톤앤매너: 실명 + 어르신/님, 친근한 존댓말 + 약간의 다정함, 1~3문장 자동 조절
 - AI 발화 시 이모지 금지
 
@@ -224,5 +232,5 @@ POST /ai/weekly-report           # 주간 리포트
 - 보호자 별도 호칭 등록 기능 도입 여부
 - 카테고리 2 입력 UI 설계
 - D-2 위험 신호 종류와 임계치 (팀 회의 필요)
-- 응답 타입에 텍스트 입력 추가 시점
-- Spring팀과 API 명세 최종 확정
+- Spring팀과 API 명세 최종 확정 (Push 방식 합의 포함)
+- ElderProfile 추가 필드 (취미/지병/복용약 등)

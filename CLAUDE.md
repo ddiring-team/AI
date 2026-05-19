@@ -12,6 +12,9 @@
 ## 2. 기술 스택
 - 언어 : python-3.11 slim (docker 가상 환경)
 - 프레임워크 : fastapi, langchain, langgraph
+- LLM : Claude (Anthropic API)
+  - 어르신 질문 변환 / 위험 알림 / 일일 요약 : Haiku 4.5
+  - 주간 리포트 : Sonnet 4.6
 - 가상환경
   - docker 기반
   - docker-compose 사용
@@ -20,11 +23,13 @@
   - .claude/ : harness engineering 위한 폴더 관리
   - .github/ : CI/CD 및 PR, issue template 관리
   - app/api : fastapi 코드 관리
-  - app/chains : langchain 코드 관리
-  - app/agents : langgraph 코드 관리
-  - app/models : sql 모델 정의
+    - v1/endpoints : 엔드포인트별 라우터 분리
+  - app/chains : langchain 코드 관리 (LLM 팩토리 등)
+  - app/agents : langgraph 코드 관리 (그래프별 1파일)
+  - app/core : 설정/로깅 등 인프라
   - app/schemas : pydantic schema 정의
-  - app/db : database 관련 로직 정의
+  - app/models : (현재 미사용 — Spring이 DB 담당)
+  - app/db : (현재 미사용 — Spring이 DB 담당)
   - app/main.py : fastapi 시작점
 
 

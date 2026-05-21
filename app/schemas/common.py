@@ -24,10 +24,25 @@ Severity = Literal["info", "warning"]
 
 
 class ElderProfile(BaseModel):
-    name: str
-    gender: Literal["M", "F"]
+    """어르신 정적 프로필 (호칭·톤 생성용)."""
+
+    name: str = Field(
+        description="어르신 이름. 변환된 발화의 호칭에 사용됨 (예: '{name} 어르신').",
+        examples=["김순자"],
+    )
 
 
 class DailyResponse(BaseModel):
-    date: DateStr
-    responses: dict[str, str]
+    """하루치 체크리스트 응답."""
+
+    date: DateStr = Field(
+        description="응답 날짜 (YYYY-MM-DD 형식).",
+        examples=["2026-05-19"],
+    )
+    responses: dict[str, str] = Field(
+        description=(
+            "카테고리별 응답. key=카테고리명(Spring이 자유롭게 부여), "
+            "value=답변 텍스트. 예: {\"식사\": \"예\", \"기분\": \"외로움\"}"
+        ),
+        examples=[{"식사": "예", "기분": "외로움"}],
+    )

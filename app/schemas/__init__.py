@@ -20,9 +20,11 @@ from app.schemas.risk_message import (
     RiskMessageResponse,
     RiskType,
 )
-from app.schemas.transform_question import (
-    TransformQuestionRequest,
-    TransformQuestionResponse,
+from app.schemas.transform_questions import (
+    QuestionItem,
+    TransformedQuestionItem,
+    TransformQuestionsRequest,
+    TransformQuestionsResponse,
 )
 from app.schemas.weekly_report import (
     Pattern,
@@ -38,9 +40,11 @@ __all__ = [
     "Severity",
     "ElderProfile",
     "DailyResponse",
-    # Transform question
-    "TransformQuestionRequest",
-    "TransformQuestionResponse",
+    # Transform questions (batch)
+    "QuestionItem",
+    "TransformedQuestionItem",
+    "TransformQuestionsRequest",
+    "TransformQuestionsResponse",
     # Risk message
     "RiskType",
     "RiskInfo",

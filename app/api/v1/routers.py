@@ -8,13 +8,13 @@ from fastapi import APIRouter
 from app.api.v1.endpoints import (
     daily_summary,
     risk_message,
-    transform_question,
+    transform_questions,
     weekly_report,
 )
 
 
 router = APIRouter(tags=["ai"])
-router.include_router(transform_question.router)
+router.include_router(transform_questions.router)
 router.include_router(risk_message.router)
 router.include_router(daily_summary.router)
 router.include_router(weekly_report.router)

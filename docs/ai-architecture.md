@@ -10,29 +10,53 @@
 
 ### A-1. 전체 데이터 흐름 (질문 변환 시나리오)
 
+설문 시작 시 **AI 호출 1회**로 그날의 전체 질문을 일괄 변환. 어르신 응답 도중에는 AI 미호출.
+
 ```
-[어르신이 설문 시작]
+┌───────────────────────────────────────────────────────────────────┐
+│ [Pre-warming 박스] (Spring팀과 협의 필요 — 권장 운영 패턴)         │
+│                                                                   │
+│ Spring 스케줄러가 어르신 알림 발송 N분 전(예: 5분) AI에 미리 호출  │
+│ → 변환 결과를 Spring DB에 캐싱(key={elder_id, date}, TTL ~4h)     │
+│ → 어르신이 설문 시작 클릭하는 순간 대기시간 0초                    │
+└───────────────────────────────────────────────────────────────────┘
+
+[설문 본 흐름]
+
+Spring DB 조회
+    ├─ 어르신 프로필 (카테고리 1, 2)
+    ├─ 오늘의 원본 질문 목록 (체크리스트 템플릿)
+    └─ 최근 3일 응답
     ↓
-프론트 → Spring: "설문 시작할게"
+Spring → AI: POST /ai/transform-questions
+    {
+      elder_profile,
+      recent_responses[],
+      questions[]  // 1~20개, key unique
+    }
     ↓
-Spring → AI: 질문 변환 요청
-    ├─ 어르신 ID
-    ├─ 원본 질문
-    ├─ 응답 타입
-    ├─ 어르신 프로필 (Spring DB에서 조회)
-    ├─ 최근 3일 응답 (Spring DB에서 조회)
-    └─ session_id (단기기억용)
+AI 내부 처리 (stateless):
+    1. Pydantic 검증 (key unique, 개수, 포맷)
+    2. 프롬프트 조립 (프로필 + 최근 응답 + 질문 목록)
+    3. ChatAnthropic.with_structured_output 1회 호출
+    4. 응답 검증 → 실패분만 1회 재시도 → 그래도 실패면 원본 echo
+    5. 요청 순서대로 재정렬
     ↓
-AI 내부 처리:
-    1. SQLite에서 세션 단기기억 로드 (LangGraph checkpointer)
-    2. LangGraph 실행 → 변환된 질문 생성
-    3. 세션 단기기억 업데이트
+AI → Spring: { transformed_questions[] }
     ↓
-AI → Spring: 변환된 질문 텍스트 반환
+Spring: 결과 캐싱 (DB) + 어르신 알림 발송
     ↓
-Spring → 프론트: 질문 + 응답 타입 전달
+[어르신 설문 진행]
+    Frontend ← Spring: GET /api/elders/{id}/today-checklist
+                       (캐시된 변환 결과 일괄 반환)
+    Frontend: Q1 → A1 → POST /api/answers (Spring 자체)
+              Q2 → A2 → POST /api/answers
+              ...        ※ 이 구간 AI 호출 0번
     ↓
-프론트: 화면 렌더링
+[설문 완료 / 즉시 위험 응답 발생 시]
+    Spring → AI: POST /ai/risk-message    (즉시 위험)
+    Spring → AI: POST /ai/daily-summary   (설문 완료)
+    Spring → AI: POST /ai/weekly-report   (주간 정기)
 ```
 
 ### A-2. 데이터 전달 방식: **Push 방식** (잠정)
@@ -91,20 +115,31 @@ app/agents/
 └── weekly_report_graph.py
 ```
 
-### B-2. 질문 변환 그래프 (with SQLite checkpointer)
+### B-2. 질문 변환 그래프 (stateless 일괄 변환)
 
 ```
 START → transform → END
 ```
 
-**Phase 1 구조:**
-- 단일 노드로 변환 처리
-- 시스템 프롬프트로 제약 강하게 (이모지 금지, 1~3문장, 톤 가이드 등)
+**구조**: 단일 노드, stateless (checkpointer 없음). 설문 1회당 1콜로 N문항을 한 번에 변환.
 
-**Phase 2 (추후 확장):**
-- 검증 노드 추가 검토
-- 검증 항목: 이모지 포함 여부, 문장 수, 호칭, 금지어
-- 검증 실패 시 1회 재시도, 또 실패 시 원본 반환
+**transform 노드 내부 흐름**:
+
+1. 시스템 프롬프트 + 유저 프롬프트(프로필 + 최근 3일 응답 + 질문 목록) 조립
+2. `ChatAnthropic.with_structured_output(_LLMOutput)`로 JSON 강제 출력
+3. `max_tokens = max(1024, 512 + N * 200)` 동적 설정 (출력 truncate 방지)
+4. 응답 검증: 요청 `key` 집합 == 응답 `key` 집합, 빈 `transformed` 검출
+5. 실패 항목만 1회 재시도
+6. 재시도도 실패하면 해당 항목만 `transformed = original`로 echo
+7. 요청 순서대로 재정렬해 반환
+
+**시스템 프롬프트 핵심 규칙**:
+
+- 호칭("{이름} 어르신")은 첫 1~2개 질문에만 (도입부 반복 방지)
+- 1~3문장 자동 조절, 이모지 금지, 의학적 단정 금지
+- 응답 타입별 발화 형식 분기 (yes_no는 닫힌 형, three_step은 "어떠세요?" 형 등)
+- 최근 응답은 맥락 참조만, 직접 인용 금지
+- 모든 입력 key에 대해 빠짐없이 동일 key로 정확히 하나씩 변환
 
 ### B-3. 알림 문구 그래프 (stateless)
 
@@ -171,12 +206,14 @@ START → aggregate_stats → detect_patterns → generate_report → END
 
 | 그래프 | Checkpointer 사용 |
 |--------|------------------|
-| 질문 변환 | SQLite (LangGraph SqliteSaver) |
+| 질문 변환 | 없음 (stateless) — 일괄 변환 전환으로 SqliteSaver 제거 |
 | 알림 문구 | 없음 (stateless) |
 | 일일 요약 | 없음 (stateless) |
 | 주간 리포트 | 없음 (stateless) |
 
-**thread_id 정책**: `session_id` 사용 (한 설문 세션 = 한 thread). Spring이 session_id 결정해서 호출 시 전달
+**상태**: 모든 그래프 stateless. `session_id` / `thread_id` 미사용.
+
+**향후 재도입 시 참고**: 응답 적응형 분기(어르신 답변에 따라 다음 질문 톤 조정 등)나 멀티턴 대화 도입이 필요해질 경우 SqliteSaver 복원 검토. 그 시점에 C-2(영속화)·C-3(운영 주의사항)도 함께 활성화.
 
 ---
 
@@ -188,23 +225,26 @@ START → aggregate_stats → detect_patterns → generate_report → END
 |------|-------|---------|
 | 정적 프로필 (카테고리 1, 2) | Spring MySQL | Push로 받음 (요청 페이로드 포함) |
 | 일자 단위 단기기억 (3일) | Spring MySQL | Push로 받음 (요청 페이로드 포함) |
-| 세션 단기기억 | AI 로컬 SQLite | LangGraph checkpointer 자동 관리 |
+| 세션 단기기억 | — | 현재 미사용 (B-6 참고) |
 
-A-2 (Push 방식) 결정에 따라 AI 파트는 외부 호출 없음.
+A-2 (Push 방식) 결정에 따라 AI 파트는 외부 호출 없음. AI 측 영속 저장소도 없음 — 완전 stateless.
 
-### C-2. SQLite 영속화: Docker volume
+### C-2. SQLite 영속화: Docker volume *(현재 미사용 — 향후 재도입 시 참고)*
+
+> ⚠️ 일괄 변환 전환으로 SqliteSaver 제거. 아래는 향후 재도입 시 참고용 보존 메모.
 
 ```yaml
 volumes:
   - ./data:/app/data    # 개발. 운영(EC2) 경로는 배포 단계에서 결정
 ```
 
-**근거:**
+**근거 (재도입 시):**
+
 - 컨테이너 재시작/재배포 시 데이터 보존
 - 설문 진행 중 컨테이너 재시작되어도 세션 유지
 - 단일 EC2 운영 가정에 적합
 
-### C-3. SQLite 운영 시 주의사항 (4단계 운영 단계에서 검토)
+### C-3. SQLite 운영 시 주의사항 *(현재 미사용 — 향후 재도입 시 참고)*
 
 - **동시성**: SQLite는 동시 쓰기 약함. 트래픽 많아지면 Redis 전환 검토.
 - **백업**: volume 백업 정책 필요
@@ -212,15 +252,13 @@ volumes:
 
 ### C-4. State 스키마 (그래프별)
 
-**질문 변환 그래프**
+**질문 변환 그래프** (stateless 일괄)
 ```python
 class QuestionTransformState(TypedDict):
     elder_profile: ElderProfile
     recent_responses: list[DailyResponse]
-    original_question: str
-    response_type: ResponseType
-    session_history: list[dict]  # [{"original": "...", "transformed": "..."}]
-    transformed_question: str
+    questions: list[QuestionItem]                       # 입력: 원본 질문 목록
+    transformed_questions: list[TransformedQuestionItem]  # 출력: 변환된 질문 목록
 ```
 
 **알림 문구 그래프**
@@ -256,15 +294,26 @@ class WeeklyReportState(TypedDict):
 ### C-5. Fallback 정책
 
 **케이스 1: recent_responses 없음 (어르신 신규 등록 첫날)**
+
 - 빈 리스트로 처리
 - 단기 맥락 없이 일반적인 톤으로 질문 변환
 - 프롬프트에 "최근 응답 데이터 없으면 일반 안부로" 가이드 추가
 
-**케이스 2: SQLite 락 또는 파일 손상**
-- checkpointer 없이 일회성으로 그래프 실행 (graceful fallback)
-- 단기기억 못 쓰지만 질문 변환은 계속 가능
+**케이스 2: LLM이 일부 항목을 누락하거나 빈 `transformed`를 반환**
 
-**케이스 3: 어르신 프로필이 비어 있음**
+- 응답 검증에서 실패한 `key`만 추출
+- 실패 항목만 모아 1회 재시도 (전체 재호출 아님)
+- 재시도 후에도 실패한 항목은 `transformed = original`로 echo
+- 한 항목이라도 살아나면 200 응답 (전체 503 회피)
+
+**케이스 3: Anthropic API 호출 자체 실패 (네트워크/장애)**
+
+- 1차 호출에서 예외 → 전체를 실패로 간주, 재시도 1회 시도
+- 재시도도 예외 → 모든 항목을 원본 echo로 채워 200 반환
+- 운영 모니터링: 호출 실패율·echo 비율을 별도 로깅
+
+**케이스 4: 어르신 프로필이 비어 있음**
+
 - 호칭 기본값 "어르신" 사용
 - 일반 톤으로 처리
 
@@ -277,7 +326,7 @@ class WeeklyReportState(TypedDict):
 ### D-1. 엔드포인트 목록
 
 ```
-POST /ai/transform-question   # 질문 변환
+POST /ai/transform-questions  # 질문 일괄 변환 (설문 1회당 1콜)
 POST /ai/risk-message         # 위험 알림 문구
 POST /ai/daily-summary        # 일일 요약
 POST /ai/weekly-report        # 주간 리포트
@@ -295,9 +344,8 @@ DateStr = Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$")]
 
 
 class ElderProfile(BaseModel):
-    # Phase 1: name + gender만. 추후 Spring팀 합의 후 확장
+    # Phase 1: name만. 추후 Spring팀 합의 후 확장
     name: str
-    gender: Literal["M", "F"]
 
 
 class DailyResponse(BaseModel):
@@ -305,22 +353,53 @@ class DailyResponse(BaseModel):
     responses: dict[str, str]  # {"식사": "예", "기분": "외로움"}
 ```
 
-#### 1. POST /ai/transform-question
+#### 1. POST /ai/transform-questions
+
+**개요**: 설문 시작 시 그날의 원본 질문 목록을 한 번에 받아 어르신용 발화로 일괄 변환. stateless — `session_id` 미사용.
 
 ```python
-class TransformQuestionRequest(BaseModel):
-    elder_id: str
-    session_id: str
+MAX_QUESTIONS_PER_REQUEST = 20
+
+
+ResponseType = Literal["yes_no", "three_step", "multi_select", "emoji", "text"]
+
+
+class QuestionItem(BaseModel):
+    key: str = Field(min_length=1)            # Spring 식별자 (AI는 echo)
+    original: str = Field(min_length=1)
+    response_type: ResponseType
+
+
+class TransformedQuestionItem(BaseModel):
+    key: str
+    original: str
+    transformed: str
+    response_type: ResponseType
+
+
+class TransformQuestionsRequest(BaseModel):
     elder_profile: ElderProfile
-    recent_responses: list[DailyResponse]
-    original_question: str
-    response_type: Literal["yes_no", "three_step", "multi_select", "emoji", "text"]
+    recent_responses: list[DailyResponse]      # 최근 3일 권장 (스키마 상한은 없음)
+    questions: list[QuestionItem] = Field(min_length=1, max_length=MAX_QUESTIONS_PER_REQUEST)
+
+    @model_validator(mode="after")
+    def check_unique_keys(self):
+        keys = [q.key for q in self.questions]
+        if len(keys) != len(set(keys)):
+            raise ValueError("questions[].key must be unique within a request")
+        return self
 
 
-class TransformQuestionResponse(BaseModel):
-    transformed_question: str
-    response_type: Literal["yes_no", "three_step", "multi_select", "emoji", "text"]
+class TransformQuestionsResponse(BaseModel):
+    transformed_questions: list[TransformedQuestionItem]
 ```
+
+**응답 보장**:
+
+- 요청 `questions[]` 순서와 동일한 순서
+- 요청 `key` 집합 == 응답 `key` 집합 (서버 측 검증·재정렬)
+- `original` / `response_type` echo
+- LLM이 일부 항목을 누락하거나 빈 문자열을 뱉으면 1회 재시도, 그래도 실패 시 해당 항목만 `transformed = original`로 echo
 
 #### 2. POST /ai/risk-message
 
@@ -410,7 +489,7 @@ class ErrorResponse(BaseModel):
 
 | 엔드포인트 | 권장 타임아웃 |
 |----------|------------|
-| /ai/transform-question | 5초 |
+| /ai/transform-questions | 15초 |
 | /ai/risk-message | 5초 |
 | /ai/daily-summary | 10초 |
 | /ai/weekly-report | 30초 |
@@ -432,24 +511,28 @@ class ErrorResponse(BaseModel):
 - 시스템 흐름: Spring → AI(LangGraph) → Spring
 - 데이터 전달: Push 방식 (Spring팀 합의 대기, AI 측 구현 완료)
 - 배포: AWS EC2 + Docker + GitHub Actions
-- 그래프 구조: 4개 독립 그래프
-- 질문 변환: 단일 노드 (Phase 1), 검증 노드 추후 추가
+- 그래프 구조: 4개 독립 그래프 — **모두 stateless**
+- **질문 변환: 설문 시작 시 일괄 1콜** (단건 N콜 폐기). 단일 노드, structured output, 검증·재시도·echo fallback 내장
 - 주간 리포트: 3노드 (aggregate_stats → detect_patterns → generate_report)
 - 환각 방어 4종 적용 (Pydantic + 프롬프트 제약 + 통계 분리 + 후처리 검증)
-- Checkpointer: 질문 변환만 SQLite 사용
-- SQLite 영속화: Docker volume (./data:/app/data)
-- Fallback 정책 3종 (recent_responses 없음 / SQLite 실패 / 프로필 없음)
-- API 스키마: Pydantic으로 정의 + DateStr 패턴 검증
-- ElderProfile Phase 1: name + gender만 (추후 확장)
+- **Checkpointer: 모든 그래프 미사용** (질문 변환 SqliteSaver 제거)
+- **SQLite 영속화: 현재 미사용** (향후 응답 적응형 흐름 재도입 시 재검토)
+- Fallback 정책: recent_responses 없음 / LLM 부분 실패(재시도+echo) / API 호출 실패(전체 echo) / 프로필 없음
+- API 스키마: Pydantic으로 정의 + DateStr 패턴 검증 + `questions[]` 1~20개·key unique 강제
+- ElderProfile Phase 1: name만 (추후 확장)
 - CORS: 비활성화
 - /docs: 항상 노출
 - **LLM 선택**: Haiku 4.5(transform/risk/daily) + Sonnet 4.6(weekly)
-- **엔드포인트 경로**: `/ai` prefix 확정
-- **thread_id 정책**: session_id 사용
+- **엔드포인트 경로**: `/ai` prefix 확정. 질문 변환은 `/ai/transform-questions` (복수형)
+- **session_id 미사용**: AI 측 상태 보유 없음
 - **에러 코드**: 4종 (INVALID_INPUT, LLM_TIMEOUT, INTERNAL_ERROR, LLM_API_FAILURE)
+- **타임아웃 권장**: transform-questions 15초, risk-message 5초, daily-summary 10초, weekly-report 30초
 
 ### ⏳ 추후 결정/협의 필요
 
 - Spring팀과 Push 방식 최종 합의
-- 운영 환경(EC2) SQLite 경로 + 백업 정책
+- **질문 변환 Pre-warming 시점 / 캐싱 정책 (TTL, 강제 재생성 조건)** — Spring팀과 협의
+- **즉시 위험 응답 발생 시 후속 질문 처리 룰** — Spring팀과 협의
+- 에러 핸들러 HTTP 매핑 구현 (현재 스키마만 정의, 매핑 미구현)
 - ElderProfile 추가 필드 확장 시점
+- 응답 적응형 흐름(어르신 답변 기반 다음 질문 톤 조정) 도입 여부 — 도입 시 SqliteSaver 복원 검토

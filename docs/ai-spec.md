@@ -97,7 +97,7 @@
 
 이름, 나이, 성별, 가족관계, 거주 형태, 지병, 복용 약, 종교, 고향, 직업 이력 등
 
-> Phase 1 구현은 `name + gender`만. 나머지 필드는 Spring팀 합의 후 점진적 추가.
+> Phase 1 구현은 `name`만. 나머지 필드는 Spring팀 합의 후 점진적 추가.
 
 - Spring과 공유 (MySQL)
 - AI는 Spring 조회 API로 접근
@@ -228,7 +228,7 @@ POST /ai/weekly-report           # 주간 리포트
 - 메모리 구조: 정적 프로필(MySQL 공유, Push) + 일자 단위(Push, 최근 3일). 세션 단기기억은 현재 미사용.
 - **AI 파트는 stateless**: 세션 ID 미사용, 호출 결과 비결정적이므로 Spring 측 캐싱 권장
 - **질문 변환은 설문 시작 시 일괄 1콜 방식** (단건 N콜 폐기)
-- ElderProfile Phase 1: `name + gender`만 시작 (추후 확장)
+- ElderProfile Phase 1: `name`만 시작 (추후 확장)
 - 톤앤매너: 실명 + 어르신/님, 친근한 존댓말 + 약간의 다정함, 1~3문장 자동 조절
 - AI 발화 시 이모지 금지
 

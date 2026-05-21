@@ -344,9 +344,8 @@ DateStr = Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$")]
 
 
 class ElderProfile(BaseModel):
-    # Phase 1: name + gender만. 추후 Spring팀 합의 후 확장
+    # Phase 1: name만. 추후 Spring팀 합의 후 확장
     name: str
-    gender: Literal["M", "F"]
 
 
 class DailyResponse(BaseModel):
@@ -520,7 +519,7 @@ class ErrorResponse(BaseModel):
 - **SQLite 영속화: 현재 미사용** (향후 응답 적응형 흐름 재도입 시 재검토)
 - Fallback 정책: recent_responses 없음 / LLM 부분 실패(재시도+echo) / API 호출 실패(전체 echo) / 프로필 없음
 - API 스키마: Pydantic으로 정의 + DateStr 패턴 검증 + `questions[]` 1~20개·key unique 강제
-- ElderProfile Phase 1: name + gender만 (추후 확장)
+- ElderProfile Phase 1: name만 (추후 확장)
 - CORS: 비활성화
 - /docs: 항상 노출
 - **LLM 선택**: Haiku 4.5(transform/risk/daily) + Sonnet 4.6(weekly)

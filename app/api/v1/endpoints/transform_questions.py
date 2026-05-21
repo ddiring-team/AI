@@ -15,11 +15,12 @@ router = APIRouter()
     "/transform-questions",
     response_model=TransformQuestionsResponse,
     summary="[어르신] 질문 텍스트 일괄 변환",
-    description=(
-        "오늘의 체크리스트 원본 질문 목록을 한 번에 받아, "
-        "어르신 프로필/최근 응답을 바탕으로 따뜻한 발화로 일괄 변환합니다. "
-        "stateless — 동일 입력이라도 결과는 호출마다 달라질 수 있으므로 Spring 측 캐싱을 권장합니다."
-    ),
+    description="어르신 케어 체크리스트의 원본 질문 목록을 어르신용 발화로 일괄 변환합니다.",
+    responses={
+        200: {"description": "성공"},
+        422: {"description": "입력 검증 실패"},
+        500: {"description": "서버 오류"},
+    },
 )
 def transform_questions(request: TransformQuestionsRequest) -> TransformQuestionsResponse:
     logger.info(

@@ -23,9 +23,6 @@ class Settings(BaseSettings):
 
     log_level: str = "INFO"
 
-    # architecture C-2: docker volume으로 영속화 예정
-    sqlite_path: str = "/app/data/checkpoints.db"
-
 
 @lru_cache
 def get_settings() -> Settings:

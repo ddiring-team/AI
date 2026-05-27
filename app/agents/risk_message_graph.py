@@ -106,7 +106,16 @@ def run(request: RiskMessageRequest) -> RiskMessageResponse:
             "risk_info": request.risk_info,
             "message": "",
             "severity": "info",
-        }
+        },
+        config={
+            "run_name": "risk_message",
+            "tags": ["risk_message"],
+            "metadata": {
+                "elder_name": request.elder_profile.name,
+                "risk_category": request.risk_info.category,
+                "risk_type": request.risk_info.type,
+            },
+        },
     )
 
     return RiskMessageResponse(

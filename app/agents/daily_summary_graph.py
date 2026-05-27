@@ -110,7 +110,16 @@ def run(request: DailySummaryRequest) -> DailySummaryResponse:
             "daily_response": request.daily_response,
             "summary": "",
             "highlights": [],
-        }
+        },
+        config={
+            "run_name": "daily_summary",
+            "tags": ["daily_summary"],
+            "metadata": {
+                "elder_name": request.elder_profile.name,
+                "date": request.daily_response.date,
+                "n_responses": len(request.daily_response.responses),
+            },
+        },
     )
 
     return DailySummaryResponse(

@@ -12,6 +12,7 @@ from typing import TypedDict
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.graph import END, START, StateGraph
+from langsmith import traceable
 from pydantic import BaseModel, Field
 
 from app.chains.llm import get_llm
@@ -124,6 +125,7 @@ def _invoke_llm(
     profile: ElderProfile,
     recent_responses: list[DailyResponse],
     questions: list[QuestionItem],
+    attempt: str = "initial",
 ) -> list[_LLMTransformedItem]:
     llm = get_llm(get_settings().question_transform_model)
     structured = llm.bind(max_tokens=_calc_max_tokens(len(questions))).with_structured_output(
@@ -133,7 +135,8 @@ def _invoke_llm(
         [
             SystemMessage(content=SYSTEM_PROMPT),
             HumanMessage(content=_build_user_message(profile, recent_responses, questions)),
-        ]
+        ],
+        config={"run_name": f"transform_llm_{attempt}", "tags": [attempt]},
     )
     return result.items
 
@@ -185,7 +188,7 @@ def transform(state: QuestionTransformState) -> dict:
             failed_keys,
         )
         try:
-            retry_items = _invoke_llm(profile, recent, retry_targets)
+            retry_items = _invoke_llm(profile, recent, retry_targets, attempt="retry")
             retry_success, still_failed = _merge_and_validate(retry_targets, retry_items)
             success.extend(retry_success)
             failed_keys = still_failed
@@ -212,6 +215,7 @@ def transform(state: QuestionTransformState) -> dict:
     return {"transformed_questions": success}
 
 
+@traceable(run_type="tool", name="tts_pipeline")
 async def _generate_audio_url(text: str) -> str | None:
     """한 문항의 텍스트 → mp3 생성 → S3 업로드 → public URL. 실패 시 None."""
     try:
@@ -262,7 +266,16 @@ async def run(request: TransformQuestionsRequest) -> TransformQuestionsResponse:
             "recent_responses": request.recent_responses,
             "questions": request.questions,
             "transformed_questions": [],
-        }
+        },
+        config={
+            "run_name": "question_transform",
+            "tags": ["question_transform"],
+            "metadata": {
+                "elder_name": request.elder_profile.name,
+                "n_questions": len(request.questions),
+                "has_recent_responses": bool(request.recent_responses),
+            },
+        },
     )
 
     return TransformQuestionsResponse(

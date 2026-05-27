@@ -30,13 +30,13 @@ class Settings(BaseSettings):
     )
     tts_output_format: str = "mp3"
 
-    # AWS S3 (TTS 오디오 저장, IAM User access key 방식)
+    # AWS S3 (TTS 오디오 저장, IAM User access key 방식 — 업로드용)
+    # GET은 버킷 public 정책에 의존 (서명 없는 직접 URL 사용)
     aws_s3_access_key_id: str | None = None
     aws_s3_secret_access_key: str | None = None
     aws_s3_bucket: str | None = None
     aws_s3_region: str = "ap-northeast-2"
     s3_tts_prefix: str = "tts/"
-    tts_presigned_expires_sec: int = 604800  # 7일 (IAM User access key 한도)
 
     log_level: str = "INFO"
 

@@ -45,8 +45,8 @@ AI 내부 처리 (stateless):
     [tts 노드]
     6. 변환된 텍스트 N개를 asyncio.gather로 병렬 처리
        - OpenAI gpt-4o-mini-tts 호출 → mp3 바이너리
-       - S3 PutObject (key: tts/{uuid4}.mp3)
-       - presigned URL 발급 (7일 만료, IAM User access key)
+       - S3 PutObject (key: tts/{uuid4}.mp3, IAM User access key 인증)
+       - public URL 빌드 (서명 없음 — 버킷 public 정책에 의존, 영구 유효)
     7. 항목별 실패 시 audio_url=None (텍스트는 유지)
     ↓
 AI → Spring: { transformed_questions[] }  // 각 항목에 audio_url 포함
@@ -147,7 +147,7 @@ transform은 sync, tts는 async — LangGraph 혼합 지원, 그래프는 `ainvo
    - OpenAI `gpt-4o-mini-tts` 비동기 호출 → mp3 바이너리
    - `instructions` 파라미터로 어르신 친화 톤 고정 (config.py)
    - S3 PutObject (key: `tts/{uuid4}.mp3`, ContentType=`audio/mpeg`)
-   - `generate_presigned_url`로 7일 만료 URL 발급 (IAM User access key 방식의 AWS 한도)
+   - `public_url`로 서명 없는 직접 URL 빌드 — 버킷 public 정책에 의존 (영구 유효)
 2. 항목별 실패 시 `audio_url = None` (텍스트는 유지) — fallback 정책(C-5)과 일관
 3. 결과는 `TransformedQuestionItem.audio_url`에 채워 반환
 
@@ -393,7 +393,7 @@ class TransformedQuestionItem(BaseModel):
     original: str
     transformed: str
     response_type: ResponseType
-    audio_url: str | None = None    # presigned URL, 7일 만료. TTS/S3 실패 시 None
+    audio_url: str | None = None    # S3 public URL (서명 없음, 영구). TTS/S3 실패 시 None
 
 
 class TransformQuestionsRequest(BaseModel):
@@ -535,7 +535,7 @@ class ErrorResponse(BaseModel):
 - **질문 변환: transform 1콜(LLM) + tts N콜(병렬)**. 2노드 (transform → tts), structured output, 검증·재시도·echo fallback 내장
 - **TTS**: OpenAI `gpt-4o-mini-tts` (voice=`nova`, instructions로 어르신 톤 고정, mp3)
 - **오디오 저장**: AWS S3 (`ddiring-bucket`, prefix=`tts/`), key=`tts/{uuid4}.mp3` — 캐싱 없음 (Phase 1)
-- **S3 인증**: IAM User access key 방식 (`AWS_S3_ACCESS_KEY_ID/SECRET`), presigned URL **7일 만료**
+- **S3 인증**: 업로드는 IAM User access key (`AWS_S3_ACCESS_KEY_ID/SECRET`), GET은 **버킷 public 정책에 의존** — 응답 `audio_url`은 서명 없는 직접 URL(영구). 향후 보안 강화 시 presigned URL + private 버킷으로 전환 검토
 - **엔드포인트 async화**: `/ai/transform-questions`만 async (TTS 병렬을 위해). 다른 그래프는 sync 유지
 - 주간 리포트: 3노드 (aggregate_stats → detect_patterns → generate_report)
 - 환각 방어 4종 적용 (Pydantic + 프롬프트 제약 + 통계 분리 + 후처리 검증)

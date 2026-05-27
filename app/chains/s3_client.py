@@ -1,7 +1,8 @@
-"""S3 클라이언트 + 비동기 업로드 + presigned URL 발급.
+"""S3 클라이언트 + 비동기 업로드 + public URL 빌더.
 
-IAM User access key 방식으로 인증. presigned URL 만료는 최대 7일 (AWS 한도).
-boto3는 sync only — `asyncio.to_thread`로 thread pool에 위임하여 async 호출 가능.
+업로드 인증은 IAM User access key 방식. 객체 GET은 버킷 public 정책에 의존
+(`Principal: "*", Action: s3:GetObject`) — 서명 없는 직접 URL로 재생 가능.
+boto3는 sync only — `asyncio.to_thread`로 thread pool에 위임하여 async 호출.
 """
 import asyncio
 from functools import lru_cache
@@ -34,11 +35,7 @@ async def upload_audio(key: str, audio: bytes) -> None:
     )
 
 
-def generate_presigned_url(key: str) -> str:
-    """GetObject용 presigned URL 발급 (로컬 서명, 네트워크 호출 없음)."""
+def public_url(key: str) -> str:
+    """버킷 public 정책에 의존하는 서명 없는 직접 URL."""
     s = get_settings()
-    return _client().generate_presigned_url(
-        "get_object",
-        Params={"Bucket": s.aws_s3_bucket, "Key": key},
-        ExpiresIn=s.tts_presigned_expires_sec,
-    )
+    return f"https://{s.aws_s3_bucket}.s3.{s.aws_s3_region}.amazonaws.com/{key}"

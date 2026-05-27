@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 
 from app.chains.llm import get_llm
 from app.chains.openai_tts import synthesize
-from app.chains.s3_client import generate_presigned_url, upload_audio
+from app.chains.s3_client import public_url, upload_audio
 from app.core.config import get_settings
 from app.schemas import (
     DailyResponse,
@@ -213,12 +213,12 @@ def transform(state: QuestionTransformState) -> dict:
 
 
 async def _generate_audio_url(text: str) -> str | None:
-    """한 문항의 텍스트 → mp3 생성 → S3 업로드 → presigned URL. 실패 시 None."""
+    """한 문항의 텍스트 → mp3 생성 → S3 업로드 → public URL. 실패 시 None."""
     try:
         audio = await synthesize(text)
         key = f"{get_settings().s3_tts_prefix}{uuid.uuid4()}.mp3"
         await upload_audio(key, audio)
-        return generate_presigned_url(key)
+        return public_url(key)
     except Exception as e:
         logger.warning("tts: synth/upload failed: %s", e)
         return None

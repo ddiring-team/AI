@@ -5,3 +5,5 @@ langgraph==1.1.10
 langchain-anthropic==1.4.3
 pydantic-settings==2.6.1
 langgraph-checkpoint-sqlite==3.0.3
+openai==1.99.1
+boto3==1.40.42

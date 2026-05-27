@@ -34,9 +34,9 @@ router = APIRouter()
         500: {"description": "서버 오류"},
     },
 )
-def transform_questions(request: TransformQuestionsRequest) -> TransformQuestionsResponse:
+async def transform_questions(request: TransformQuestionsRequest) -> TransformQuestionsResponse:
     logger.info(
         "transform_questions called: n_questions=%d",
         len(request.questions),
     )
-    return run_question_transform_graph(request)
+    return await run_question_transform_graph(request)

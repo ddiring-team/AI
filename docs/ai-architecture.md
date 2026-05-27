@@ -36,13 +36,20 @@ Spring → AI: POST /ai/transform-questions
     }
     ↓
 AI 내부 처리 (stateless):
+    [transform 노드]
     1. Pydantic 검증 (key unique, 개수, 포맷)
     2. 프롬프트 조립 (프로필 + 최근 응답 + 질문 목록)
     3. ChatAnthropic.with_structured_output 1회 호출
     4. 응답 검증 → 실패분만 1회 재시도 → 그래도 실패면 원본 echo
     5. 요청 순서대로 재정렬
+    [tts 노드]
+    6. 변환된 텍스트 N개를 asyncio.gather로 병렬 처리
+       - OpenAI gpt-4o-mini-tts 호출 → mp3 바이너리
+       - S3 PutObject (key: tts/{uuid4}.mp3)
+       - presigned URL 발급 (7일 만료, IAM User access key)
+    7. 항목별 실패 시 audio_url=None (텍스트는 유지)
     ↓
-AI → Spring: { transformed_questions[] }
+AI → Spring: { transformed_questions[] }  // 각 항목에 audio_url 포함
     ↓
 Spring: 결과 캐싱 (DB) + 어르신 알림 발송
     ↓
@@ -115,15 +122,16 @@ app/agents/
 └── weekly_report_graph.py
 ```
 
-### B-2. 질문 변환 그래프 (stateless 일괄 변환)
+### B-2. 질문 변환 그래프 (stateless 일괄 변환 + TTS)
 
 ```
-START → transform → END
+START → transform → tts → END
 ```
 
-**구조**: 단일 노드, stateless (checkpointer 없음). 설문 1회당 1콜로 N문항을 한 번에 변환.
+**구조**: 2노드, stateless (checkpointer 없음). 설문 1회당 transform 1콜(LLM) + TTS N콜(병렬).
+transform은 sync, tts는 async — LangGraph 혼합 지원, 그래프는 `ainvoke`로 호출.
 
-**transform 노드 내부 흐름**:
+**transform 노드 내부 흐름** (sync):
 
 1. 시스템 프롬프트 + 유저 프롬프트(프로필 + 최근 3일 응답 + 질문 목록) 조립
 2. `ChatAnthropic.with_structured_output(_LLMOutput)`로 JSON 강제 출력
@@ -132,6 +140,16 @@ START → transform → END
 5. 실패 항목만 1회 재시도
 6. 재시도도 실패하면 해당 항목만 `transformed = original`로 echo
 7. 요청 순서대로 재정렬해 반환
+
+**tts 노드 내부 흐름** (async, asyncio.gather로 N문항 병렬):
+
+1. 각 `transformed` 텍스트별로:
+   - OpenAI `gpt-4o-mini-tts` 비동기 호출 → mp3 바이너리
+   - `instructions` 파라미터로 어르신 친화 톤 고정 (config.py)
+   - S3 PutObject (key: `tts/{uuid4}.mp3`, ContentType=`audio/mpeg`)
+   - `generate_presigned_url`로 7일 만료 URL 발급 (IAM User access key 방식의 AWS 한도)
+2. 항목별 실패 시 `audio_url = None` (텍스트는 유지) — fallback 정책(C-5)과 일관
+3. 결과는 `TransformedQuestionItem.audio_url`에 채워 반환
 
 **시스템 프롬프트 핵심 규칙**:
 
@@ -375,6 +393,7 @@ class TransformedQuestionItem(BaseModel):
     original: str
     transformed: str
     response_type: ResponseType
+    audio_url: str | None = None    # presigned URL, 7일 만료. TTS/S3 실패 시 None
 
 
 class TransformQuestionsRequest(BaseModel):
@@ -400,6 +419,7 @@ class TransformQuestionsResponse(BaseModel):
 - 요청 `key` 집합 == 응답 `key` 집합 (서버 측 검증·재정렬)
 - `original` / `response_type` echo
 - LLM이 일부 항목을 누락하거나 빈 문자열을 뱉으면 1회 재시도, 그래도 실패 시 해당 항목만 `transformed = original`로 echo
+- **`audio_url`**: tts 노드에서 항목별 TTS+S3 처리 결과. 항목별 실패 시 `null` (텍스트는 정상)
 
 #### 2. POST /ai/risk-message
 
@@ -489,7 +509,7 @@ class ErrorResponse(BaseModel):
 
 | 엔드포인트 | 권장 타임아웃 |
 |----------|------------|
-| /ai/transform-questions | 15초 |
+| /ai/transform-questions | 20초 (TTS 병렬 N콜 + S3 업로드 포함) |
 | /ai/risk-message | 5초 |
 | /ai/daily-summary | 10초 |
 | /ai/weekly-report | 30초 |
@@ -512,7 +532,11 @@ class ErrorResponse(BaseModel):
 - 데이터 전달: Push 방식 (Spring팀 합의 대기, AI 측 구현 완료)
 - 배포: AWS EC2 + Docker + GitHub Actions
 - 그래프 구조: 4개 독립 그래프 — **모두 stateless**
-- **질문 변환: 설문 시작 시 일괄 1콜** (단건 N콜 폐기). 단일 노드, structured output, 검증·재시도·echo fallback 내장
+- **질문 변환: transform 1콜(LLM) + tts N콜(병렬)**. 2노드 (transform → tts), structured output, 검증·재시도·echo fallback 내장
+- **TTS**: OpenAI `gpt-4o-mini-tts` (voice=`nova`, instructions로 어르신 톤 고정, mp3)
+- **오디오 저장**: AWS S3 (`ddiring-bucket`, prefix=`tts/`), key=`tts/{uuid4}.mp3` — 캐싱 없음 (Phase 1)
+- **S3 인증**: IAM User access key 방식 (`AWS_S3_ACCESS_KEY_ID/SECRET`), presigned URL **7일 만료**
+- **엔드포인트 async화**: `/ai/transform-questions`만 async (TTS 병렬을 위해). 다른 그래프는 sync 유지
 - 주간 리포트: 3노드 (aggregate_stats → detect_patterns → generate_report)
 - 환각 방어 4종 적용 (Pydantic + 프롬프트 제약 + 통계 분리 + 후처리 검증)
 - **Checkpointer: 모든 그래프 미사용** (질문 변환 SqliteSaver 제거)

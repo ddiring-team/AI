@@ -52,6 +52,17 @@ class TransformedQuestionItem(BaseModel):
         description="요청의 response_type 그대로 echo.",
         examples=["yes_no"],
     )
+    audio_url: str | None = Field(
+        default=None,
+        description=(
+            "변환된 텍스트의 TTS(mp3) presigned URL. **만료 7일**. "
+            "TTS 또는 S3 업로드 실패 시 `null` (텍스트는 정상 반환). "
+            "어르신 음성 재생 시 사용."
+        ),
+        examples=[
+            "https://ddiring-bucket.s3.ap-northeast-2.amazonaws.com/tts/abc-uuid.mp3?X-Amz-..."
+        ],
+    )
 
 
 class TransformQuestionsRequest(BaseModel):
@@ -120,12 +131,14 @@ class TransformQuestionsResponse(BaseModel):
                             "original": "오늘 식사 하셨나요?",
                             "transformed": "김순자 어르신, 오늘 아침은 잘 챙겨 드셨어요?",
                             "response_type": "yes_no",
+                            "audio_url": "https://ddiring-bucket.s3.ap-northeast-2.amazonaws.com/tts/abc-uuid.mp3?X-Amz-...",
                         },
                         {
                             "key": "mood",
                             "original": "오늘 기분이 어떠세요?",
                             "transformed": "오늘은 마음이 좀 어떠세요?",
                             "response_type": "emoji",
+                            "audio_url": "https://ddiring-bucket.s3.ap-northeast-2.amazonaws.com/tts/def-uuid.mp3?X-Amz-...",
                         },
                     ]
                 }

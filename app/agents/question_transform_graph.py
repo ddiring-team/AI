@@ -1,5 +1,13 @@
-"""question_transform 그래프 — 어르신용 질문 일괄 변환 (stateless 단일 노드)."""
+"""question_transform 그래프 — 어르신용 질문 일괄 변환 + TTS.
+
+흐름: START → transform (LLM) → tts (OpenAI TTS + S3) → END
+
+transform 노드는 sync, tts 노드는 async (asyncio.gather로 N문항 병렬 처리).
+LangGraph는 sync/async 노드 혼합 지원 — 그래프는 ainvoke로 호출.
+"""
+import asyncio
 import logging
+import uuid
 from typing import TypedDict
 
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -7,6 +15,8 @@ from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, Field
 
 from app.chains.llm import get_llm
+from app.chains.openai_tts import synthesize
+from app.chains.s3_client import generate_presigned_url, upload_audio
 from app.core.config import get_settings
 from app.schemas import (
     DailyResponse,
@@ -202,24 +212,51 @@ def transform(state: QuestionTransformState) -> dict:
     return {"transformed_questions": success}
 
 
+async def _generate_audio_url(text: str) -> str | None:
+    """한 문항의 텍스트 → mp3 생성 → S3 업로드 → presigned URL. 실패 시 None."""
+    try:
+        audio = await synthesize(text)
+        key = f"{get_settings().s3_tts_prefix}{uuid.uuid4()}.mp3"
+        await upload_audio(key, audio)
+        return generate_presigned_url(key)
+    except Exception as e:
+        logger.warning("tts: synth/upload failed: %s", e)
+        return None
+
+
+async def tts(state: QuestionTransformState) -> dict:
+    """transform 결과 각 항목에 audio_url을 채워 반환. asyncio.gather로 병렬 처리.
+
+    실패 항목은 audio_url=None (텍스트는 유지) — fallback 정책(C-5)과 일관.
+    """
+    items: list[TransformedQuestionItem] = state["transformed_questions"]
+    urls = await asyncio.gather(*[_generate_audio_url(it.transformed) for it in items])
+    enriched = [
+        it.model_copy(update={"audio_url": url}) for it, url in zip(items, urls)
+    ]
+    return {"transformed_questions": enriched}
+
+
 def _build_graph():
     graph = StateGraph(QuestionTransformState)
     graph.add_node("transform", transform)
+    graph.add_node("tts", tts)
     graph.add_edge(START, "transform")
-    graph.add_edge("transform", END)
+    graph.add_edge("transform", "tts")
+    graph.add_edge("tts", END)
     return graph.compile()
 
 
 _graph = _build_graph()
 
 
-def run(request: TransformQuestionsRequest) -> TransformQuestionsResponse:
+async def run(request: TransformQuestionsRequest) -> TransformQuestionsResponse:
     logger.info(
         "question_transform graph invoke: n_questions=%d",
         len(request.questions),
     )
 
-    final = _graph.invoke(
+    final = await _graph.ainvoke(
         {
             "elder_profile": request.elder_profile,
             "recent_responses": request.recent_responses,

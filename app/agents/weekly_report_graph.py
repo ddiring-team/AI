@@ -251,7 +251,17 @@ def run(request: WeeklyReportRequest) -> WeeklyReportResponse:
             "stats": {},
             "patterns": [],
             "report": "",
-        }
+        },
+        config={
+            "run_name": "weekly_report",
+            "tags": ["weekly_report"],
+            "metadata": {
+                "elder_name": request.elder_profile.name,
+                "start_date": request.start_date,
+                "end_date": request.end_date,
+                "n_days": len(request.weekly_responses),
+            },
+        },
     )
 
     return WeeklyReportResponse(
